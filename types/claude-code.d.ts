@@ -1,4 +1,4 @@
-// Written by Claude Code 2.1.334.
+// Written by Claude Code 2.1.335.
 // Claude Code function hooks: the plugin API's TypeScript declarations.
 //
 // EARLY ACCESS: this surface may change between releases without notice.
@@ -1641,6 +1641,8 @@ declare module 'claude-code' {
        *
        * The terminal draws it as without the prop; a desktop draws its native
        * close control at the site's trailing edge, the label its accessible name.
+       * A desktop may lay a band row that holds one out as a note, and set it aside
+       * while a card of its own shows.
        *
        * @example <Button role="dismiss" onPress={close}>Dismiss</Button>
        */
@@ -3205,6 +3207,8 @@ declare module 'claude-code' {
            *
            * @remarks While the pane shown was opened `holdToasts`, by any plugin, it
            *   waits undrawn, its timer not started; past 50 waiting, an older leaves.
+           *   With no `place`, the line on the bar waits behind a warning of Claude
+           *   Code's, its timer not started, giving way there to the plugin's next.
            *   A headless or remote host is sent the text, and no removal.
            * @param text the line to show, its first 2000 characters drawn (10000
            *   remotely); an unpaired surrogate half in it is drawn as U+FFFD. Or
@@ -6592,6 +6596,14 @@ declare module 'claude-code' {
        * ahead of the rest, after its own. One in a cycle, or over one, stays; all
        * stay where a `prepend`, `append` or required plugin hooks this event.
        *
+       * It may call `on`: the hook stands inside the plugin's earlier ones, serves
+       * before this event settles, and stays if this one then fails. A fresh load
+       * starts from what `register` hooks, and this one registers it again.
+       *
+       * A `classic.SessionStart` hook registered at the first hears the start it
+       * missed, once, ahead of turn one, in the terminal, `-p` and the SDK; its
+       * `initialUserMessage` and `sessionTitle` come too late to count.
+       *
        * @example
        * on("session.start", ($, e, next) => $.tool.register(t).then(() => next(e)))
        */
@@ -6702,6 +6714,8 @@ declare module 'claude-code' {
        *
        * A client's Stop fires per request, so one sent two ways may fire twice;
        * with no turn running it fires in a headless session, not at a terminal.
+       * A client's Stop may come from another session or from the app itself:
+       * `e.source` tells those from the person's.
        * Never for send now, a priority message, `$.turn.abort` or a denied
        * permission. Observe; `next(e)` echoes `{ isTurnRunning }`. The Stop goes
        * on whatever a hook does, and input it queues is refused until
@@ -7758,7 +7772,7 @@ declare module 'claude-code' {
    */
   export type HookFor<P extends Pattern> = P extends '*' ? AnyEventHook : P extends EventName ? Events[P] : GlobHook<P>;
 
-  type HookInput = PreToolUseHookInput | PostToolUseHookInput | PostToolUseFailureHookInput | PostToolBatchHookInput | PermissionDeniedHookInput | NotificationHookInput | UserPromptSubmitHookInput | UserPromptExpansionHookInput | SessionStartHookInput | SessionEndHookInput | StopHookInput | StopFailureHookInput | SubagentStartHookInput | SubagentStopHookInput | PreCompactHookInput | PostCompactHookInput | PreModelSwitchHookInput | PostModelSwitchHookInput | PermissionRequestHookInput | SetupHookInput | TeammateIdleHookInput | TaskCreatedHookInput | TaskCompletedHookInput | ElicitationHookInput | ElicitationResultHookInput | ConfigChangeHookInput | InstructionsLoadedHookInput | WorktreeCreateHookInput | WorktreeRemoveHookInput | CwdChangedHookInput | FileChangedHookInput | DirectoryAddedHookInput | MessageDisplayHookInput | PreSkillShellCommandHookInput;
+  type HookInput = PreToolUseHookInput | PostToolUseHookInput | PostToolUseFailureHookInput | PostToolBatchHookInput | PermissionDeniedHookInput | NotificationHookInput | UserPromptSubmitHookInput | UserPromptExpansionHookInput | SessionStartHookInput | SessionEndHookInput | StopHookInput | StopFailureHookInput | InterruptHookInput | SubagentStartHookInput | SubagentStopHookInput | PreCompactHookInput | PostCompactHookInput | PreModelSwitchHookInput | PostModelSwitchHookInput | PermissionRequestHookInput | SetupHookInput | TeammateIdleHookInput | TaskCreatedHookInput | TaskCompletedHookInput | ElicitationHookInput | ElicitationResultHookInput | ConfigChangeHookInput | InstructionsLoadedHookInput | WorktreeCreateHookInput | WorktreeRemoveHookInput | CwdChangedHookInput | FileChangedHookInput | DirectoryAddedHookInput | MessageDisplayHookInput | PreSkillShellCommandHookInput;
 
   /**
    * The hook event `E` takes: an async generator over its chunks for a
@@ -8269,6 +8283,25 @@ declare module 'claude-code' {
       globs?: string[];
       trigger_file_path?: string;
       parent_file_path?: string;
+  };
+
+  /**
+   * Hook input for the Interrupt event. Fires once when an interrupt ends the main conversation's turn, except where the work goes on by itself or Claude Code is exiting. Its output is ignored.
+   */
+  type InterruptHookInput = BaseHookInput & {
+      hook_event_name: 'Interrupt';
+      /**
+       * Who stopped the turn. "session": another session's Claude. "system": a PermissionRequest hook, a plugin, a permission check, or an app or service that says it acted by itself. "user": a person, and any client request or denial that does not say who sent it, such as an SDK program's interrupt().
+       */
+      source: 'user' | 'session' | 'system';
+      /**
+       * What ended the turn: a Stop (Esc, Ctrl+C, an interrupt request), a denied permission, a return to an earlier message or to edit the prompt, or anything else.
+       */
+      reason: 'stop' | 'permission_denied' | 'rewind' | 'other';
+      /**
+       * How the stop arrived, where that is known: at this terminal, or as a request from an app, a phone, an SDK program or a service.
+       */
+      via?: 'terminal' | 'client';
   };
 
   /**
@@ -9786,6 +9819,10 @@ declare module 'claude-code' {
    * in order, first outermost; a repeat throws. Returns the Registration.
    * No glob or negation hears `tool.run` or takes a `ui.key`: name each.
    *
+   * Call it in `register`, or in a `session.start` hook while that runs; any
+   * later call throws. In the hook, so does a pattern that selects
+   * `engine.create`, `plugin.register` or `session.start`.
+   *
    * A name this build does not know, or a glob that selects no event, refuses
    * the whole module. To span versions, state an `engines["claude-code"]` range
    * in plugin.json (honoured from 2.1.323; install and update pick the newest
@@ -10783,7 +10820,6 @@ declare module 'claude-code' {
        * made before they left seats nothing full again. One row naming the plugin
        * stays the surface's. A full pane takes the keys where there is a keyboard;
        * a surface that does not seat it is asked for none.
-       * On the terminal the open has to come within 10 seconds of their last act.
        *
        * The terminal seats it under the rules of `focus`. Escape, Ctrl+C, a chord
        * the person has bound (ctrl+x tab, ctrl+t) or any dialog that shows leaves;
@@ -14134,6 +14170,10 @@ declare module 'claude-code' {
    * plugin and `register` runs again with the new object. Hooks close over it.
    * Its return is dropped, a promise awaited: `on => on(...)` is a module.
    *
+   * `on` also works while a `session.start` hook of the plugin's runs, for a
+   * hook that depends on what `$` answers there. A hook that must hear
+   * everything from the start belongs here: a later one missed what came first.
+   *
    * @example
    * on("tool.call", ($, e, next) => e.tool === "Bash" ? { deny: "no" } : next(e))
    */
@@ -14161,9 +14201,9 @@ declare module 'claude-code' {
    * What `on(...)` returns for a hook of type `F`: the registration, which
    * takes one `.catch` (CatchHandler); without it a failed hook is absent.
    *
-   * A second `.catch` on one registration throws, as does one after
-   * register() returned and one on `engine.create`, whose hook has no budget
-   * and whose failure is the load's.
+   * It goes on the same statement as its `on`: one added later throws, as do
+   * a second on one registration and one on `engine.create`, whose hook has no
+   * budget and whose failure is the load's.
    *
    * @remarks A guard judges before it calls `next` and carries one, or what
    *   it judges goes on when it fails: refuse where `next` was not called.
@@ -18022,7 +18062,7 @@ declare module 'claude-code' {
   };
 
   /**
-   * The input of `session.stop`: what the person's Stop found.
+   * The input of `session.stop`: what the Stop found and who sent it.
    *
    * The engine's record: a hook observes, and `next(e)` passes it on.
    */
@@ -18032,6 +18072,19 @@ declare module 'claude-code' {
        * also a command the person waits on); a prompt not yet started reads false.
        */
       isTurnRunning: boolean;
+      /**
+       * Who sent the Stop: `session` is another session's Claude, `system` an app
+       * or service that says it acted by itself, `user` any other sender.
+       *
+       * A client's Stop that does not say reads `user`, an SDK program's too. The
+       * engine always sets it. Pinned: one left out of `next(e)` is kept.
+       */
+      source?: 'user' | 'session' | 'system';
+      /**
+       * How the Stop arrived: a key at this `terminal`, or a request from a
+       * `client` (an app, a phone, an SDK program, a service). Pinned as `source` is.
+       */
+      via?: 'terminal' | 'client';
   };
 
   /**
